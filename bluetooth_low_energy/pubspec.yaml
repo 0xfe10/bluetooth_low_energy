@@ -21,7 +21,11 @@ dependencies:
     sdk: flutter
   bluetooth_low_energy_platform_interface: ^6.2.1
   bluetooth_low_energy_android: ^6.2.1
-  bluetooth_low_energy_darwin: ^6.2.1
+  bluetooth_low_energy_darwin:
+    git:
+      url: https://github.com/0xfe10/bluetooth_low_energy.git
+      ref: a006ee609ac8449650991be0aa0d91e9a4c8feb2
+      path: bluetooth_low_energy_darwin
   bluetooth_low_energy_windows: ^6.2.1
   bluetooth_low_energy_linux: ^6.2.1
 
