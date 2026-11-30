@@ -3,6 +3,8 @@ import 'package:bluetooth_low_energy_platform_interface/bluetooth_low_energy_pla
 import 'src/central_manager_impl.dart';
 import 'src/peripheral_manager_impl.dart';
 
+export 'src/android_central_manager.dart';
+
 abstract class BluetoothLowEnergyAndroidPlugin {
   static void registerWith() {
     CentralManagerChannel.instance = CentralManagerChannelImpl();

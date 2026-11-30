@@ -1,0 +1,52 @@
+name: Check mobile BLE
+
+on:
+  pull_request:
+    paths:
+      - 'bluetooth_low_energy_android/**'
+      - 'bluetooth_low_energy_darwin/**'
+      - 'bluetooth_low_energy/**'
+      - 'bluetooth_low_energy_platform_interface/**'
+      - '.github/workflows/check_mobile_ble.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check-android:
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.35.7'
+      - run: flutter pub get
+      - run: dart analyze --fatal-infos
+        working-directory: bluetooth_low_energy_android
+      - run: flutter build apk --debug --no-pub
+        working-directory: bluetooth_low_energy/example
+      - run: ./gradlew --no-daemon --max-workers=2 :bluetooth_low_energy_android:testDebugUnitTest
+        working-directory: bluetooth_low_energy/example/android
+
+  check-darwin:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.35.7'
+      - run: flutter pub get
+      - run: dart analyze --fatal-infos
+        working-directory: bluetooth_low_energy_darwin
+      - run: flutter test --no-pub --concurrency=1
+        working-directory: bluetooth_low_energy_darwin
+      - run: flutter build ios --simulator --debug --no-pub
+        working-directory: bluetooth_low_energy/example

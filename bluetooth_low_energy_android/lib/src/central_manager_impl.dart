@@ -5,6 +5,7 @@ import 'package:bluetooth_low_energy_platform_interface/bluetooth_low_energy_pla
 import 'package:flutter/widgets.dart' hide ConnectionState;
 import 'package:logging/logging.dart';
 
+import 'android_central_manager.dart';
 import 'api.dart';
 import 'api.g.dart';
 import 'gatt_impl.dart';
@@ -14,7 +15,7 @@ Logger get _logger => Logger('CentralManager');
 
 final class CentralManagerImpl
     with WidgetsBindingObserver
-    implements CentralManager, CentralManagerFlutterApi {
+    implements AndroidCentralManager, CentralManagerFlutterApi {
   final CentralManagerHostApi _api;
   final StreamController<BluetoothLowEnergyStateChangedEventArgs>
   _stateChangedController;
@@ -229,6 +230,36 @@ final class CentralManagerImpl
       valueArgs,
       typeArgs,
     );
+  }
+
+  @override
+  Future<int> writeWithoutResponseBatch(
+    Peripheral peripheral,
+    GATTCharacteristic characteristic, {
+    required Uint8List value,
+    required int packetSize,
+    required int batchId,
+  }) {
+    if (peripheral is! PeripheralImpl ||
+        characteristic is! GATTCharacteristicImpl) {
+      throw TypeError();
+    }
+    return _api.writeWithoutResponseBatch(
+      peripheral.address,
+      characteristic.hashCode,
+      value,
+      packetSize,
+      batchId,
+    );
+  }
+
+  @override
+  Future<void> cancelWriteWithoutResponseBatch(
+    Peripheral peripheral, {
+    required int batchId,
+  }) {
+    if (peripheral is! PeripheralImpl) throw TypeError();
+    return _api.cancelWriteWithoutResponseBatch(peripheral.address, batchId);
   }
 
   @override

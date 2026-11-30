@@ -912,6 +912,8 @@ interface CentralManagerHostApi {
   fun discoverGATT(addressArgs: String, callback: (Result<List<GATTServiceArgs>>) -> Unit)
   fun readCharacteristic(addressArgs: String, hashCodeArgs: Long, callback: (Result<ByteArray>) -> Unit)
   fun writeCharacteristic(addressArgs: String, hashCodeArgs: Long, valueArgs: ByteArray, typeArgs: GATTCharacteristicWriteTypeArgs, callback: (Result<Unit>) -> Unit)
+  fun writeWithoutResponseBatch(addressArgs: String, hashCodeArgs: Long, valueArgs: ByteArray, packetSizeArgs: Long, batchIdArgs: Long, callback: (Result<Long>) -> Unit)
+  fun cancelWriteWithoutResponseBatch(addressArgs: String, batchIdArgs: Long)
   fun setCharacteristicNotification(addressArgs: String, hashCodeArgs: Long, enableArgs: Boolean)
   fun readDescriptor(addressArgs: String, hashCodeArgs: Long, callback: (Result<ByteArray>) -> Unit)
   fun writeDescriptor(addressArgs: String, hashCodeArgs: Long, valueArgs: ByteArray, callback: (Result<Unit>) -> Unit)
@@ -1193,6 +1195,49 @@ interface CentralManagerHostApi {
                 reply.reply(BluetoothLowEnergyApiPigeonUtils.wrapResult(null))
               }
             }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.bluetooth_low_energy_android.CentralManagerHostApi.writeWithoutResponseBatch$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val addressArgsArg = args[0] as String
+            val hashCodeArgsArg = args[1] as Long
+            val valueArgsArg = args[2] as ByteArray
+            val packetSizeArgsArg = args[3] as Long
+            val batchIdArgsArg = args[4] as Long
+            api.writeWithoutResponseBatch(addressArgsArg, hashCodeArgsArg, valueArgsArg, packetSizeArgsArg, batchIdArgsArg) { result: Result<Long> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(BluetoothLowEnergyApiPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(BluetoothLowEnergyApiPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.bluetooth_low_energy_android.CentralManagerHostApi.cancelWriteWithoutResponseBatch$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val addressArgsArg = args[0] as String
+            val batchIdArgsArg = args[1] as Long
+            val wrapped: List<Any?> = try {
+              api.cancelWriteWithoutResponseBatch(addressArgsArg, batchIdArgsArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              BluetoothLowEnergyApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
           }
         } else {
           channel.setMessageHandler(null)

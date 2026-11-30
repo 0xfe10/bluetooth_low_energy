@@ -260,6 +260,15 @@ abstract class CentralManagerHostApi {
     Uint8List valueArgs,
     GATTCharacteristicWriteTypeArgs typeArgs,
   );
+  @async
+  int writeWithoutResponseBatch(
+    String addressArgs,
+    int hashCodeArgs,
+    Uint8List valueArgs,
+    int packetSizeArgs,
+    int batchIdArgs,
+  );
+  void cancelWriteWithoutResponseBatch(String addressArgs, int batchIdArgs);
   void setCharacteristicNotification(
     String addressArgs,
     int hashCodeArgs,
