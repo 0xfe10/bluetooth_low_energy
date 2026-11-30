@@ -20,7 +20,10 @@ class CentralManagerImpl: CentralManagerHostApi {
     private struct PendingWrite {
         let characteristic: CBCharacteristic
         let data: Data
-        let completion: (Result<Void, Error>) -> Void
+        let packetSize: Int
+        let batchId: Int64?
+        let completion: (Result<Int64, Error>) -> Void
+        var offset = 0
     }
 
     private var mPendingWrites: [String: [PendingWrite]] = [:]
@@ -247,16 +250,57 @@ class CentralManagerImpl: CentralManagerHostApi {
             if type == .withResponse {
                 self.mWriteCharacteristicCompletions[uuidArgs, default: [:]][hashCodeArgs] = completion
                 peripheral.writeValue(data, for: characteristic, type: type)
-            } else if self.mPendingWrites[uuidArgs] == nil && peripheral.canSendWriteWithoutResponse {
-                peripheral.writeValue(data, for: characteristic, type: type)
-                completion(.success(()))
             } else {
-                let write = PendingWrite(characteristic: characteristic, data: data, completion: completion)
-                self.mPendingWrites[uuidArgs, default: []].append(write)
+                let write = PendingWrite(
+                    characteristic: characteristic, data: data, packetSize: data.count, batchId: nil,
+                    completion: { result in completion(result.map { _ in () }) })
+                self.enqueueWrite(write, for: peripheral)
             }
         } catch {
             completion(.failure(error))
         }
+    }
+
+    func writeWithoutResponseBatch(
+        uuidArgs: String, hashCodeArgs: Int64, valueArgs: FlutterStandardTypedData,
+        packetSizeArgs: Int64, batchIdArgs: Int64, completion: @escaping (Result<Int64, Error>) -> Void
+    ) {
+        do {
+            let peripheral = try self.retrievePeripheral(uuidArgs: uuidArgs)
+            let characteristic = try self.retrieveCharacteristic(uuidArgs: uuidArgs, hashCodeArgs: hashCodeArgs)
+            guard peripheral.state == .connected, self.mCentralManager.state == .poweredOn else {
+                throw BluetoothLowEnergyError.illegalState
+            }
+            let data = valueArgs.data
+            guard characteristic.properties.contains(.writeWithoutResponse),
+                  packetSizeArgs > 0, packetSizeArgs <= peripheral.maximumWriteValueLength(for: .withoutResponse),
+                  self.mPendingWrites[uuidArgs]?.contains(where: { $0.batchId == batchIdArgs }) != true else {
+                throw BluetoothLowEnergyError.illegalArgument
+            }
+            guard !data.isEmpty else {
+                completion(.success(0))
+                return
+            }
+            self.enqueueWrite(PendingWrite(
+                characteristic: characteristic, data: data, packetSize: Int(packetSizeArgs),
+                batchId: batchIdArgs, completion: completion), for: peripheral)
+        } catch {
+            completion(.failure(error))
+        }
+    }
+
+    func cancelWriteWithoutResponseBatch(uuidArgs: String, batchIdArgs: Int64) throws {
+        guard var writes = self.mPendingWrites[uuidArgs],
+              let index = writes.firstIndex(where: { $0.batchId == batchIdArgs }) else { return }
+        let cancelled = writes.remove(at: index)
+        self.mPendingWrites[uuidArgs] = writes.isEmpty ? nil : writes
+        cancelled.completion(.success(Int64(cancelled.offset)))
+    }
+
+    private func enqueueWrite(_ write: PendingWrite, for peripheral: CBPeripheral) {
+        let uuidArgs = peripheral.identifier.toArgs()
+        self.mPendingWrites[uuidArgs, default: []].append(write)
+        self.isReadyToSendWriteWithoutResponse(peripheral: peripheral)
     }
     
     func setCharacteristicNotifyState(uuidArgs: String, hashCodeArgs: Int64, stateArgs: Bool, completion: @escaping (Result<Void, Error>) -> Void) {
@@ -532,14 +576,21 @@ class CentralManagerImpl: CentralManagerHostApi {
     
     func isReadyToSendWriteWithoutResponse(peripheral: CBPeripheral) {
         let uuidArgs = peripheral.identifier.toArgs()
-        guard let writes = self.mPendingWrites.removeValue(forKey: uuidArgs) else { return }
-        for (index, write) in writes.enumerated() {
-            guard peripheral.canSendWriteWithoutResponse else {
-                self.mPendingWrites[uuidArgs] = Array(writes[index...])
-                return
-            }
-            peripheral.writeValue(write.data, for: write.characteristic, type: .withoutResponse)
-            write.completion(.success(()))
+        guard var writes = self.mPendingWrites.removeValue(forKey: uuidArgs) else { return }
+        for index in writes.indices {
+            var write = writes[index]
+            repeat {
+                guard peripheral.canSendWriteWithoutResponse else {
+                    writes[index] = write
+                    self.mPendingWrites[uuidArgs] = Array(writes[index...])
+                    return
+                }
+                let end = write.offset + min(write.packetSize, write.data.count - write.offset)
+                let packet = write.batchId == nil ? write.data : write.data.subdata(in: write.offset..<end)
+                peripheral.writeValue(packet, for: write.characteristic, type: .withoutResponse)
+                write.offset = end
+            } while write.offset < write.data.count
+            write.completion(.success(Int64(write.offset)))
         }
     }
 

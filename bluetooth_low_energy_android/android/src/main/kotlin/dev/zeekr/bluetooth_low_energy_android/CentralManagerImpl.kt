@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelUuid
 import android.provider.Settings
 import androidx.annotation.RequiresPermission
@@ -39,6 +41,9 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
     private val mDiscoverServicesCallbacks: MutableMap<String, (Result<List<GATTServiceArgs>>) -> Unit>
     private val mReadCharacteristicCallbacks: MutableMap<String, MutableMap<Long, (Result<ByteArray>) -> Unit>>
     private val mWriteCharacteristicCallbacks: MutableMap<String, MutableMap<Long, (Result<Unit>) -> Unit>>
+    private val mWriteBatches = mutableMapOf<String, WriteWithoutResponseBatch>()
+    private val mPriorityRestores = mutableMapOf<String, Runnable>()
+    private val mMainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val mReadDescriptorCallbacks: MutableMap<String, MutableMap<Long, (Result<ByteArray>) -> Unit>>
     private val mWriteDescriptorCallbacks: MutableMap<String, MutableMap<Long, (Result<Unit>) -> Unit>>
 
@@ -103,6 +108,11 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
         mDiscoverServicesCallbacks.clear()
         mReadCharacteristicCallbacks.clear()
         mWriteCharacteristicCallbacks.clear()
+        mWriteBatches.values.toList().forEach {
+            it.fail(IllegalStateException("GATT manager was reinitialized."))
+        }
+        mPriorityRestores.values.forEach { mMainHandler.removeCallbacks(it) }
+        mPriorityRestores.clear()
         mReadDescriptorCallbacks.clear()
         mWriteDescriptorCallbacks.clear()
 
@@ -281,22 +291,100 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
         try {
             val gatt = mGATTs[addressArgs] ?: throw IllegalArgumentException()
             val characteristic = retrieveCharacteristic(addressArgs, hashCodeArgs)
-            val type = typeArgs.toType()
-            val writing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val code = gatt.writeCharacteristic(characteristic, valueArgs, type)
-                code == BluetoothStatusCodes.SUCCESS
-            } else { // TODO: remove this when minSdkVersion >= 33
-                characteristic.value = valueArgs
-                characteristic.writeType = type
-                gatt.writeCharacteristic(characteristic)
-            }
-            if (!writing) {
-                throw IllegalStateException()
-            }
-            val callbacks = mWriteCharacteristicCallbacks.getOrPut(addressArgs) { mutableMapOf() }
-            callbacks[hashCodeArgs] = callback
+            check(addressArgs !in mWriteBatches) { "A GATT write batch is in progress." }
+            submitWrite(gatt, addressArgs, characteristic, hashCodeArgs, valueArgs, typeArgs.toType(), callback)
         } catch (e: Throwable) {
             callback(Result.failure(e))
+        }
+    }
+
+    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    override fun writeWithoutResponseBatch(
+        addressArgs: String,
+        hashCodeArgs: Long,
+        valueArgs: ByteArray,
+        packetSizeArgs: Long,
+        batchIdArgs: Long,
+        callback: (Result<Long>) -> Unit,
+    ) {
+        try {
+            val gatt = mGATTs[addressArgs] ?: throw IllegalArgumentException()
+            val characteristic = retrieveCharacteristic(addressArgs, hashCodeArgs)
+            require(packetSizeArgs in 1L..512L)
+            require(characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0)
+            check(addressArgs !in mWriteBatches && mWriteCharacteristicCallbacks[addressArgs].isNullOrEmpty()) {
+                "A GATT write is already in progress."
+            }
+            if (valueArgs.size > packetSizeArgs || addressArgs in mPriorityRestores) {
+                enableBulkPriority(gatt, addressArgs)
+            }
+            val batch = WriteWithoutResponseBatch(
+                batchIdArgs, valueArgs, packetSizeArgs.toInt(),
+                submit = { packet, done ->
+                    submitWrite(gatt, addressArgs, characteristic, hashCodeArgs, packet,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE, done)
+                },
+                completion = { result, submitted ->
+                    mWriteBatches.remove(addressArgs)
+                    mPriorityRestores[addressArgs]?.let { restore ->
+                        mMainHandler.removeCallbacks(restore)
+                        mMainHandler.postDelayed(restore, 1000L)
+                    }
+                    callback(result.recoverCatching { error ->
+                        throw FlutterError("write-batch-failed", error.message, submitted)
+                    })
+                },
+            )
+            mWriteBatches[addressArgs] = batch
+            batch.start()
+        } catch (error: Exception) {
+            callback(Result.failure(error))
+        }
+    }
+
+    override fun cancelWriteWithoutResponseBatch(addressArgs: String, batchIdArgs: Long) {
+        val batch = mWriteBatches[addressArgs]
+        if (batch?.id == batchIdArgs) batch.cancel()
+    }
+
+    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    private fun submitWrite(
+        gatt: BluetoothGatt,
+        address: String,
+        characteristic: BluetoothGattCharacteristic,
+        hashCode: Long,
+        value: ByteArray,
+        type: Int,
+        callback: (Result<Unit>) -> Unit,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val status = gatt.writeCharacteristic(characteristic, value, type)
+            check(status == BluetoothStatusCodes.SUCCESS) { "GATT rejected write with status: $status." }
+        } else {
+            characteristic.value = value
+            characteristic.writeType = type
+            check(gatt.writeCharacteristic(characteristic)) { "GATT rejected write." }
+        }
+        val callbacks = mWriteCharacteristicCallbacks.getOrPut(address) { mutableMapOf() }
+        callbacks[hashCode] = callback
+    }
+
+    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    private fun enableBulkPriority(gatt: BluetoothGatt, address: String) {
+        val pending = mPriorityRestores[address]
+        if (pending != null) {
+            mMainHandler.removeCallbacks(pending)
+            return
+        }
+        val requested = runCatching {
+            gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        }.getOrDefault(false)
+        if (!requested) return
+        mPriorityRestores[address] = Runnable {
+            mPriorityRestores.remove(address)
+            if (mGATTs[address] === gatt) {
+                runCatching { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED) }
+            }
         }
     }
 
@@ -407,6 +495,7 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
             mCharacteristics.remove(addressArgs)
             mDescriptors.remove(addressArgs)
             val error = IllegalStateException("GATT is disconnected with status: $status")
+            mPriorityRestores.remove(addressArgs)?.let { mMainHandler.removeCallbacks(it) }
             val requestMtuCallback = mRequestMtuCallbacks.remove(addressArgs)
             if (requestMtuCallback != null) {
                 requestMtuCallback(Result.failure(error))
@@ -433,6 +522,7 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
                     callback(Result.failure(error))
                 }
             }
+            mWriteBatches[addressArgs]?.fail(error)
             val readDescriptorCallbacks = mReadDescriptorCallbacks.remove(addressArgs)
             if (readDescriptorCallbacks != null) {
                 val callbacks = readDescriptorCallbacks.values
@@ -539,6 +629,7 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
     fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
         val device = gatt.device
         val addressArgs = device.address
+        if (mGATTs[addressArgs] !== gatt) return
         val hashCodeArgs = characteristic.hashCode.args
         val callbacks = mWriteCharacteristicCallbacks[addressArgs] ?: return
         val callback = callbacks.remove(hashCodeArgs) ?: return

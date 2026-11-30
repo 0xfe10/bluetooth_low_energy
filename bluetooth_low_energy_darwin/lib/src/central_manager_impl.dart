@@ -189,6 +189,32 @@ final class CentralManagerImpl
   }
 
   @override
+  Future<int> writeWithoutResponseBatch(
+    Peripheral peripheral,
+    GATTCharacteristic characteristic, {
+    required Uint8List value,
+    required int packetSize,
+    required int batchId,
+  }) {
+    if (characteristic is! GATTCharacteristicImpl) {
+      throw TypeError();
+    }
+    return _api.writeWithoutResponseBatch(
+      peripheral.uuid.toArgs(),
+      characteristic.hashCode,
+      value,
+      packetSize,
+      batchId,
+    );
+  }
+
+  @override
+  Future<void> cancelWriteWithoutResponseBatch(
+    Peripheral peripheral, {
+    required int batchId,
+  }) => _api.cancelWriteWithoutResponseBatch(peripheral.uuid.toArgs(), batchId);
+
+  @override
   Future<void> setCharacteristicNotifyState(
     Peripheral peripheral,
     GATTCharacteristic characteristic, {

@@ -699,6 +699,8 @@ protocol CentralManagerHostApi {
   func discoverDescriptors(uuidArgs: String, hashCodeArgs: Int64, completion: @escaping (Result<[GATTDescriptorArgs], Error>) -> Void)
   func readCharacteristic(uuidArgs: String, hashCodeArgs: Int64, completion: @escaping (Result<FlutterStandardTypedData, Error>) -> Void)
   func writeCharacteristic(uuidArgs: String, hashCodeArgs: Int64, valueArgs: FlutterStandardTypedData, typeArgs: GATTCharacteristicWriteTypeArgs, completion: @escaping (Result<Void, Error>) -> Void)
+  func writeWithoutResponseBatch(uuidArgs: String, hashCodeArgs: Int64, valueArgs: FlutterStandardTypedData, packetSizeArgs: Int64, batchIdArgs: Int64, completion: @escaping (Result<Int64, Error>) -> Void)
+  func cancelWriteWithoutResponseBatch(uuidArgs: String, batchIdArgs: Int64) throws
   func setCharacteristicNotifyState(uuidArgs: String, hashCodeArgs: Int64, stateArgs: Bool, completion: @escaping (Result<Void, Error>) -> Void)
   func readDescriptor(uuidArgs: String, hashCodeArgs: Int64, completion: @escaping (Result<FlutterStandardTypedData, Error>) -> Void)
   func writeDescriptor(uuidArgs: String, hashCodeArgs: Int64, valueArgs: FlutterStandardTypedData, completion: @escaping (Result<Void, Error>) -> Void)
@@ -968,6 +970,43 @@ class CentralManagerHostApiSetup {
       }
     } else {
       writeCharacteristicChannel.setMessageHandler(nil)
+    }
+    let writeWithoutResponseBatchChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.bluetooth_low_energy_darwin.CentralManagerHostApi.writeWithoutResponseBatch\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      writeWithoutResponseBatchChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let uuidArgsArg = args[0] as! String
+        let hashCodeArgsArg = args[1] as! Int64
+        let valueArgsArg = args[2] as! FlutterStandardTypedData
+        let packetSizeArgsArg = args[3] as! Int64
+        let batchIdArgsArg = args[4] as! Int64
+        api.writeWithoutResponseBatch(uuidArgs: uuidArgsArg, hashCodeArgs: hashCodeArgsArg, valueArgs: valueArgsArg, packetSizeArgs: packetSizeArgsArg, batchIdArgs: batchIdArgsArg) { result in
+          switch result {
+          case .success(let res):
+            reply(wrapResult(res))
+          case .failure(let error):
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      writeWithoutResponseBatchChannel.setMessageHandler(nil)
+    }
+    let cancelWriteWithoutResponseBatchChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.bluetooth_low_energy_darwin.CentralManagerHostApi.cancelWriteWithoutResponseBatch\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      cancelWriteWithoutResponseBatchChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let uuidArgsArg = args[0] as! String
+        let batchIdArgsArg = args[1] as! Int64
+        do {
+          try api.cancelWriteWithoutResponseBatch(uuidArgs: uuidArgsArg, batchIdArgs: batchIdArgsArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      cancelWriteWithoutResponseBatchChannel.setMessageHandler(nil)
     }
     let setCharacteristicNotifyStateChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.bluetooth_low_energy_darwin.CentralManagerHostApi.setCharacteristicNotifyState\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
