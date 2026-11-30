@@ -22,16 +22,10 @@ dependencies:
   bluetooth_low_energy_platform_interface: ^6.2.1
   bluetooth_low_energy_android:
     # ignore: invalid_dependency
-    git:
-      url: https://github.com/0xfe10/bluetooth_low_energy.git
-      ref: cd140910645c5f59aae48b5d67d684d6dd0f6a78
-      path: bluetooth_low_energy_android
+    path: ../bluetooth_low_energy_android
   bluetooth_low_energy_darwin:
     # ignore: invalid_dependency
-    git:
-      url: https://github.com/0xfe10/bluetooth_low_energy.git
-      ref: cd140910645c5f59aae48b5d67d684d6dd0f6a78
-      path: bluetooth_low_energy_darwin
+    path: ../bluetooth_low_energy_darwin
   bluetooth_low_energy_windows: ^6.2.1
   bluetooth_low_energy_linux: ^6.2.1
 

@@ -16,7 +16,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'Batch sends one payload and cancellation reports the submitted bytes',
+    'Batch cancellation and failure report bytes handed to CoreBluetooth',
     () async {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -77,6 +77,25 @@ void main() {
       ]);
       await manager.cancelWriteWithoutResponseBatch(peripheral, batchId: 31);
       expect(await pending, 2);
+
+      messenger.setMockDecodedMessageHandler(
+        write,
+        (_) async => ['write-batch-failed', 'disconnected', 2],
+      );
+      await expectLater(
+        manager.writeWithoutResponseBatch(
+          peripheral,
+          characteristic,
+          value: data,
+          packetSize: 2,
+          batchId: 32,
+        ),
+        throwsA(
+          isA<PlatformException>()
+              .having((error) => error.code, 'code', 'write-batch-failed')
+              .having((error) => error.details, 'committed bytes', 2),
+        ),
+      );
     },
   );
 }

@@ -42,6 +42,7 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
     private val mReadCharacteristicCallbacks: MutableMap<String, MutableMap<Long, (Result<ByteArray>) -> Unit>>
     private val mWriteCharacteristicCallbacks: MutableMap<String, MutableMap<Long, (Result<Unit>) -> Unit>>
     private val mWriteBatches = mutableMapOf<String, WriteWithoutResponseBatch>()
+    private val mNegotiatedMtus = mutableMapOf<String, Int>()
     private val mPriorityRestores = mutableMapOf<String, Runnable>()
     private val mMainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val mReadDescriptorCallbacks: MutableMap<String, MutableMap<Long, (Result<ByteArray>) -> Unit>>
@@ -96,6 +97,7 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
 
         mDevices.clear()
         mGATTs.clear()
+        mNegotiatedMtus.clear()
         mCharacteristics.clear()
         mDescriptors.clear()
 
@@ -310,7 +312,11 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
         try {
             val gatt = mGATTs[addressArgs] ?: throw IllegalArgumentException()
             val characteristic = retrieveCharacteristic(addressArgs, hashCodeArgs)
-            require(packetSizeArgs in 1L..512L)
+            val mtu = mNegotiatedMtus[addressArgs] ?: 23
+            val maximum = (mtu - 3).coerceIn(20, 512)
+            require(packetSizeArgs in 1L..maximum.toLong()) {
+                "Packet size $packetSizeArgs exceeds the GATT write range 1–$maximum (MTU $mtu)."
+            }
             require(characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0)
             check(addressArgs !in mWriteBatches && mWriteCharacteristicCallbacks[addressArgs].isNullOrEmpty()) {
                 "A GATT write is already in progress."
@@ -324,21 +330,21 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
                     submitWrite(gatt, addressArgs, characteristic, hashCodeArgs, packet,
                         BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE, done)
                 },
-                completion = { result, submitted ->
+                completion = { result, committed ->
                     mWriteBatches.remove(addressArgs)
                     mPriorityRestores[addressArgs]?.let { restore ->
                         mMainHandler.removeCallbacks(restore)
                         mMainHandler.postDelayed(restore, 1000L)
                     }
                     callback(result.recoverCatching { error ->
-                        throw FlutterError("write-batch-failed", error.message, submitted)
+                        throw writeBatchError(error, committed)
                     })
                 },
             )
             mWriteBatches[addressArgs] = batch
             batch.start()
         } catch (error: Exception) {
-            callback(Result.failure(error))
+            callback(Result.failure(writeBatchError(error, 0L)))
         }
     }
 
@@ -346,6 +352,9 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
         val batch = mWriteBatches[addressArgs]
         if (batch?.id == batchIdArgs) batch.cancel()
     }
+
+    private fun writeBatchError(error: Throwable, committed: Long) =
+        FlutterError("write-batch-failed", error.message ?: error.toString(), committed)
 
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private fun submitWrite(
@@ -492,6 +501,7 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
         if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             gatt.close()
             mGATTs.remove(addressArgs)
+            mNegotiatedMtus.remove(addressArgs)
             mCharacteristics.remove(addressArgs)
             mDescriptors.remove(addressArgs)
             val error = IllegalStateException("GATT is disconnected with status: $status")
@@ -567,7 +577,9 @@ class CentralManagerImpl(context: Context, binaryMessenger: BinaryMessenger) : B
     fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
         val device = gatt.device
         val addressArgs = device.address
+        if (mGATTs[addressArgs] !== gatt) return
         val result = if (status == BluetoothGatt.GATT_SUCCESS) {
+            mNegotiatedMtus[addressArgs] = mtu
             val peripheralArgs = device.toPeripheralArgs()
             val mtuArgs = mtu.args
             mApi.onMTUChanged(peripheralArgs, mtuArgs) {}

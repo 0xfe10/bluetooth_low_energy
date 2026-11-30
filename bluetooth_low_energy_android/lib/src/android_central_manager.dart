@@ -8,8 +8,11 @@ abstract interface class AndroidCentralManager implements CentralManager {
   ///
   /// Android GATT completion controls when the next packet starts. Wait for
   /// this operation before running another GATT procedure on the peripheral.
-  /// The result is the number of bytes submitted, including when the batch is
-  /// cancelled. [batchId] identifies the pending batch for the peripheral.
+  /// The result is the number of bytes whose local GATT write callback
+  /// succeeded, including after cancellation. On failure a PlatformException
+  /// with code `write-batch-failed` carries that same byte count in `details`.
+  /// [packetSize] must fit the negotiated maximum write length. [batchId]
+  /// identifies the pending batch for the peripheral.
   Future<int> writeWithoutResponseBatch(
     Peripheral peripheral,
     GATTCharacteristic characteristic, {

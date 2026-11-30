@@ -9,7 +9,6 @@ internal class WriteWithoutResponseBatch(
     private val completion: (Result<Long>, Long) -> Unit,
 ) {
     private var offset = 0
-    private var submitted = 0
     private var completed = false
     private var cancelled = false
 
@@ -39,7 +38,6 @@ internal class WriteWithoutResponseBatch(
                     )
                 }
             }
-            submitted = end
         } catch (error: Exception) {
             fail(error)
         }
@@ -48,6 +46,6 @@ internal class WriteWithoutResponseBatch(
     private fun finish(result: Result<Long>) {
         if (completed) return
         completed = true
-        completion(result, submitted.toLong())
+        completion(result, offset.toLong())
     }
 }

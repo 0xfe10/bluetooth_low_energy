@@ -11,7 +11,7 @@ class WriteWithoutResponseBatchTest {
         val packets = mutableListOf<ByteArray>()
         var pending: ((Result<Unit>) -> Unit)? = null
         var result: Result<Long>? = null
-        var submitted = 0L
+        var committed = 0L
         var starts = 0
 
         fun batch(rejection: Exception? = null) = WriteWithoutResponseBatch(
@@ -23,9 +23,9 @@ class WriteWithoutResponseBatchTest {
                 packets += packet
                 pending = callback
             },
-            completion = { result, submitted ->
+            completion = { result, committed ->
                 this.result = result
-                this.submitted = submitted
+                this.committed = committed
             },
         )
 
@@ -62,6 +62,7 @@ class WriteWithoutResponseBatchTest {
         gatt.complete()
         assertEquals(1, gatt.starts)
         assertEquals(2L, gatt.result?.getOrThrow())
+        assertEquals(2L, gatt.committed)
     }
 
     @Test
@@ -70,14 +71,26 @@ class WriteWithoutResponseBatchTest {
         val rejected = Gatt()
         rejected.batch(failure).start()
         assertSame(failure, rejected.result?.exceptionOrNull())
-        assertEquals(0L, rejected.submitted)
+        assertEquals(0L, rejected.committed)
         val gatt = Gatt()
         gatt.batch().start()
         gatt.complete(Result.failure(failure))
         assertSame(failure, gatt.result?.exceptionOrNull())
-        assertEquals(2L, gatt.submitted)
+        assertEquals(0L, gatt.committed)
         assertEquals(1, rejected.starts)
         assertEquals(1, gatt.starts)
+    }
+
+    @Test
+    fun callbackFailureReportsOnlySuccessfulPriorWrites() {
+        val gatt = Gatt()
+        val failure = IllegalStateException("second packet failed")
+        gatt.batch().start()
+        gatt.complete()
+        gatt.complete(Result.failure(failure))
+        assertSame(failure, gatt.result?.exceptionOrNull())
+        assertEquals(2L, gatt.committed)
+        assertEquals(2, gatt.starts)
     }
 
     @Test
@@ -89,6 +102,7 @@ class WriteWithoutResponseBatchTest {
         batch.fail(disconnected)
         gatt.complete()
         assertSame(disconnected, gatt.result?.exceptionOrNull())
+        assertEquals(0L, gatt.committed)
         assertEquals(1, gatt.starts)
     }
 }

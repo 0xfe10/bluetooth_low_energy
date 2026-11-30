@@ -285,7 +285,7 @@ class CentralManagerImpl: CentralManagerHostApi {
                 characteristic: characteristic, data: data, packetSize: Int(packetSizeArgs),
                 batchId: batchIdArgs, completion: completion), for: peripheral)
         } catch {
-            completion(.failure(error))
+            completion(.failure(self.writeBatchError(error, committed: 0)))
         }
     }
 
@@ -597,8 +597,17 @@ class CentralManagerImpl: CentralManagerHostApi {
     private func failPendingWrites(uuidArgs: String, error: Error) {
         let writes = self.mPendingWrites.removeValue(forKey: uuidArgs) ?? []
         let responses = self.mWriteCharacteristicCompletions.removeValue(forKey: uuidArgs) ?? [:]
-        for write in writes { write.completion(.failure(error)) }
+        for write in writes {
+            let failure: Error = write.batchId == nil
+                ? error
+                : self.writeBatchError(error, committed: write.offset)
+            write.completion(.failure(failure))
+        }
         for completion in responses.values { completion(.failure(error)) }
+    }
+
+    private func writeBatchError(_ error: Error, committed: Int) -> PigeonError {
+        PigeonError(code: "write-batch-failed", message: String(describing: error), details: Int64(committed))
     }
 
     private func failAllPendingWrites(error: Error) {
